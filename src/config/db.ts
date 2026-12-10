@@ -63,6 +63,12 @@ export const createIndexes = async (): Promise<void> => {
     { key: { vendorId: 1, status: 1 } },
     { key: { itemId: 1 } },
     { key: { deliveryDate: 1 } },
+    { key: {
+      customerId: 1,
+      itemId: 1,
+      deliveryDate: 1,
+      status: 1,
+    }}
   ]);
 
   // Transactions Indexes

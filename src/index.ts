@@ -12,7 +12,7 @@ import {
 } from "./middlewares/auth.js";
 import type { AuthenticatedRequest } from "./middlewares/auth.js";
 import { authorizeRoles, } from "./middlewares/role.js";
-import type { MenuItem } from "./types/index.js";
+import type { MenuItem, Order } from "./types/index.js";
 
 dotenv.config();
 
@@ -779,6 +779,471 @@ app.patch(
     }
   }
 );
+
+// Create a new order
+app.post(
+  "/api/orders",
+  verifyToken,
+  authorizeRoles("customer"),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const {
+        itemId,
+        deliveryDate,
+        deliveryAddress,
+        message,
+      } = req.body;
+
+      // Validate item ID
+      if (!ObjectId.isValid(itemId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid menu item ID",
+        });
+      }
+
+      // Validate delivery address
+      if (
+        typeof deliveryAddress !== "string" ||
+        !deliveryAddress.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Delivery address is required",
+        });
+      }
+
+      // Validate delivery date
+      if (
+        typeof deliveryDate !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid delivery date",
+        });
+      }
+
+      const parsedDate = new Date(`${deliveryDate}T00:00:00.000Z`);
+
+      if (
+        Number.isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== deliveryDate
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid delivery date",
+        });
+      }
+
+      // Delivery date must not be in the past
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+
+      if (parsedDate < today) {
+        return res.status(400).json({
+          success: false,
+          message: "Delivery date cannot be in the past",
+        });
+      }
+
+      if (
+        message !== undefined &&
+        (typeof message !== "string" || message.length > 500)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order message",
+        });
+      }
+
+      const db = getDB();
+
+      // Find approved and available menu item
+      const item = await db.collection("menuItems").findOne({
+        _id: new ObjectId(itemId),
+        status: "approved",
+        isAvailable: true,
+      });
+
+      if (!item) {
+        return res.status(404).json({
+          success: false,
+          message: "Menu item not found or unavailable",
+        });
+      }
+
+      // Prevent ordering own item
+      if (item.vendorId === req.user!.id) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot order your own menu item",
+        });
+      }
+
+      // Verify vendor still exists and is not blocked
+      const vendor = await db.collection("users").findOne({
+        $or: [
+          { _id: item.vendorId },
+          { id: item.vendorId },
+        ],
+      });
+
+      if (
+        !vendor ||
+        vendor.role !== "vendor" ||
+        vendor.isBlocked === true
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "This restaurant is currently unavailable",
+        });
+      }
+
+      // Prevent duplicate active orders
+      const existingOrder = await db.collection("orders").findOne({
+        customerId: req.user!.id,
+        itemId: new ObjectId(itemId),
+        deliveryDate: parsedDate,
+        status: { $in: ["pending", "accepted"] },
+      });
+
+      if (existingOrder) {
+        return res.status(409).json({
+          success: false,
+          message: "You already have an active order for this item and date",
+        });
+      }
+
+      const newOrder: Order = {
+        itemId: new ObjectId(itemId),
+        vendorId: item.vendorId,
+        customerId: req.user!.id,
+        deliveryDate: parsedDate,
+        deliveryAddress: deliveryAddress.trim(),
+        message: message?.trim() || "",
+        status: "pending",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      const result = await db.collection<Order>("orders").insertOne(
+        newOrder
+      );
+
+      res.status(201).json({
+        success: true,
+        message: "Order placed successfully",
+        data: {
+          ...newOrder,
+          _id: result.insertedId,
+        },
+      });
+    } catch (error) {
+      console.error("Create order error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to place order",
+      });
+    }
+  }
+);
+
+// Get customer's orders
+app.get(
+  "/api/customer/orders",
+  verifyToken,
+  authorizeRoles("customer"),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const db = getDB();
+
+      const orders = await db
+        .collection("orders")
+        .aggregate([
+          {
+            $match: {
+              customerId: req.user!.id,
+            },
+          },
+          {
+            $lookup: {
+              from: "menuItems",
+              localField: "itemId",
+              foreignField: "_id",
+              as: "item",
+            },
+          },
+          {
+            $unwind: {
+              path: "$item",
+              preserveNullAndEmptyArrays: true,
+            },
+          },
+          {
+            $lookup: {
+              from: "users",
+              let: { vendorId: "$vendorId" },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $eq: [
+                        { $ifNull: ["$id", "$_id"] },
+                        "$$vendorId",
+                      ],
+                    },
+                  },
+                },
+                {
+                  $project: {
+                    name: 1,
+                    image: 1,
+                    businessName: 1,
+                    email: 1,
+                  },
+                },
+              ],
+              as: "vendor",
+            },
+          },
+          {
+            $unwind: {
+              path: "$vendor",
+              preserveNullAndEmptyArrays: true,
+            },
+          },
+          {
+            $sort: {
+              createdAt: -1,
+            },
+          },
+        ])
+        .toArray();
+
+      res.status(200).json({
+        success: true,
+        data: orders,
+      });
+    } catch (error) {
+      console.error("Customer orders error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to fetch orders",
+      });
+    }
+  }
+);
+
+// Get vendor's orders
+app.get(
+  "/api/vendor/orders",
+  verifyToken,
+  authorizeRoles("vendor"),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const db = getDB();
+
+      const orders = await db
+        .collection("orders")
+        .aggregate([
+          {
+            $match: {
+              vendorId: req.user!.id,
+            },
+          },
+          {
+            $lookup: {
+              from: "menuItems",
+              localField: "itemId",
+              foreignField: "_id",
+              as: "item",
+            },
+          },
+          {
+            $unwind: {
+              path: "$item",
+              preserveNullAndEmptyArrays: true,
+            },
+          },
+          {
+            $lookup: {
+              from: "users",
+              let: { customerId: "$customerId" },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $eq: [
+                        { $ifNull: ["$id", "$_id"] },
+                        "$$customerId",
+                      ],
+                    },
+                  },
+                },
+                {
+                  $project: {
+                    name: 1,
+                    email: 1,
+                    image: 1,
+                  },
+                },
+              ],
+              as: "customer",
+            },
+          },
+          {
+            $unwind: {
+              path: "$customer",
+              preserveNullAndEmptyArrays: true,
+            },
+          },
+          {
+            $sort: {
+              createdAt: -1,
+            },
+          },
+        ])
+        .toArray();
+
+      res.status(200).json({
+        success: true,
+        data: orders,
+      });
+    } catch (error) {
+      console.error("Vendor orders error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to fetch vendor orders",
+      });
+    }
+  }
+);
+
+// Vendor: Update order status (accept/reject)
+app.patch(
+  "/api/vendor/orders/:id/status",
+  verifyToken,
+  authorizeRoles("vendor"),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const id = req.params.id;
+      const { status } = req.body;
+
+      if (typeof id !== "string" || !ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID",
+        });
+      }
+
+      if (!["accepted", "rejected"].includes(status)) {
+        return res.status(400).json({
+          success: false,
+          message: "Status must be accepted or rejected",
+        });
+      }
+
+      const db = getDB();
+
+      const result = await db.collection("orders").updateOne(
+        {
+          _id: new ObjectId(id),
+          vendorId: req.user!.id,
+          status: "pending",
+        },
+        {
+          $set: {
+            status,
+            updatedAt: new Date(),
+          },
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).json({
+          success: false,
+          message:
+            "Pending order not found or you do not have permission",
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: `Order ${status} successfully`,
+      });
+    } catch (error) {
+      console.error("Update order status error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to update order status",
+      });
+    }
+  }
+);
+
+// Customer: Cancel order
+app.patch(
+  "/api/customer/orders/:id/cancel",
+  verifyToken,
+  authorizeRoles("customer"),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const { id } = req.params;
+
+      if (typeof id !== "string" || !ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID",
+        });
+      }
+
+      const db = getDB();
+
+      const result = await db.collection("orders").updateOne(
+        {
+          _id: new ObjectId(id),
+          customerId: req.user!.id,
+          status: "pending",
+        },
+        {
+          $set: {
+            status: "cancelled",
+            updatedAt: new Date(),
+          },
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).json({
+          success: false,
+          message:
+            "Pending order not found or cannot be cancelled",
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Order cancelled successfully",
+      });
+    } catch (error) {
+      console.error("Cancel order error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to cancel order",
+      });
+    }
+  }
+);
+
+
+
+
 
 
 const PORT = process.env.PORT || 5000;
