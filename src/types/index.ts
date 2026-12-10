@@ -27,7 +27,7 @@ export type OrderStatus =
 
 export interface MenuItem {
   _id?: ObjectId;
-  vendorId: ObjectId;
+  vendorId: string;
   itemName: string;
   category: MenuCategory;
   description: string;
@@ -43,8 +43,8 @@ export interface MenuItem {
 export interface Order {
   _id?: ObjectId;
   itemId: ObjectId;
-  vendorId: ObjectId;
-  customerId: ObjectId;
+  vendorId: string;
+  customerId: string;
   deliveryDate: Date;
   deliveryAddress: string;
   message?: string;
@@ -55,7 +55,7 @@ export interface Order {
 
 export interface Transaction {
   _id?: ObjectId;
-  vendorId: ObjectId;
+  vendorId: string;
   plan: SubscriptionPlan;
   amount: number;
   currency: string;
