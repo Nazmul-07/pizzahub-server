@@ -2,7 +2,7 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import { connectDB } from "./config/db.js";
+import { connectDB, createIndexes, getDB } from "./config/db.js";
 
 dotenv.config();
 
@@ -21,12 +21,13 @@ app.get("/", (req, res) => {
   res.send("PizzaHub Server is Running! 🍕");
 });
 
+
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   try {
     await connectDB();
-
+    await createIndexes();
     app.listen(PORT, () => {
       console.log(`PizzaHub server running on port ${PORT}`);
     });
