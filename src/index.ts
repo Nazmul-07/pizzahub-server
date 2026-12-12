@@ -915,9 +915,15 @@ app.patch(
       }
 
       if (status === "approved") {
-        const vendor = await users.findOne({
-          $or: [{ _id: item.vendorId }, { id: item.vendorId }],
-        });
+        const vendorId = item.vendorId;
+
+        const vendorFilter = ObjectId.isValid(vendorId)
+          ? {
+              $or: [{ id: vendorId }, { _id: new ObjectId(vendorId) }],
+            }
+          : { id: vendorId };
+
+        const vendor = await users.findOne(vendorFilter);
 
         if (!vendor) {
           return res.status(404).json({
@@ -1064,9 +1070,16 @@ app.post(
       }
 
       // Verify vendor still exists and is not blocked
-      const vendor = await db.collection("users").findOne({
-        $or: [{ _id: item.vendorId }, { id: item.vendorId }],
-      });
+      const vendorId = item.vendorId;
+
+      const vendorFilter = ObjectId.isValid(vendorId)
+        ? {
+            $or: [{ id: vendorId }, { _id: new ObjectId(vendorId) }],
+          }
+        : { id: vendorId };
+
+      const users = db.collection("users");
+      const vendor = await users.findOne(vendorFilter);
 
       if (!vendor || vendor.role !== "vendor" || vendor.isBlocked === true) {
         return res.status(400).json({
