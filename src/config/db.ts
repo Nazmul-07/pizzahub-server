@@ -63,12 +63,20 @@ export const createIndexes = async (): Promise<void> => {
     { key: { vendorId: 1, status: 1 } },
     { key: { itemId: 1 } },
     { key: { deliveryDate: 1 } },
-    { key: {
-      customerId: 1,
-      itemId: 1,
-      deliveryDate: 1,
-      status: 1,
-    }}
+
+    // Prevent duplicate active orders
+    {
+      key: {
+        customerId: 1,
+        itemId: 1,
+        deliveryDate: 1,
+      },
+      name: "unique_active_customer_item_delivery_date",
+      unique: true,
+      partialFilterExpression: {
+        status: { $in: ["pending", "accepted"] },
+      },
+    },
   ]);
 
   // Transactions Indexes

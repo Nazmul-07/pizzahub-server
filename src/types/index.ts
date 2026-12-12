@@ -1,5 +1,5 @@
 
-import { ObjectId } from "mongodb";
+import type { ObjectId } from "mongodb";
 
 export type UserRole = "admin" | "vendor" | "customer";
 
@@ -60,7 +60,7 @@ export interface Transaction {
   amount: number;
   currency: string;
   stripeSessionId: string;
-  stripeSubscriptionId?: string;
+  stripeSubscriptionId?: string | null;
   status: "pending" | "paid" | "failed" | "cancelled";
   createdAt: Date;
 }
