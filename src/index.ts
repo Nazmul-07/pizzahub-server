@@ -1192,7 +1192,10 @@ app.get(
                 {
                   $match: {
                     $expr: {
-                      $eq: [{ $ifNull: ["$id", "$_id"] }, "$$vendorId"],
+                      $eq: [
+                        { $ifNull: ["$id", { $toString: "$_id" }] },
+                        "$$vendorId",
+                      ],
                     },
                   },
                 },
@@ -1281,7 +1284,10 @@ app.get(
                 {
                   $match: {
                     $expr: {
-                      $eq: [{ $ifNull: ["$id", "$_id"] }, "$$customerId"],
+                      $eq: [
+                        { $ifNull: ["$id", { $toString: "$_id" }] },
+                        "$$customerId",
+                      ],
                     },
                   },
                 },
