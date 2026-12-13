@@ -265,9 +265,107 @@ const uploadToImgBB = async (
   return response.data.data.url as string;
 };
 
+function buildUserIdFilter(userId: string) {
+  return ObjectId.isValid(userId)
+    ? { $or: [{ _id: new ObjectId(userId) }, { id: userId }] }
+    : { id: userId };
+}
+
 app.get("/", (req, res) => {
   res.send("PizzaHub Server is Running! 🍕");
 });
+
+app.post(
+  "/api/profile/photo",
+  verifyToken,
+  upload.single("image"),
+  async (req: AuthenticatedRequest, res) => {
+    const file = req.file;
+    if (!file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please choose a profile photo to upload",
+      });
+    }
+
+    try {
+      const detectedType = await fileTypeFromBuffer(file.buffer);
+      if (
+        !detectedType ||
+        !["image/jpeg", "image/png", "image/webp"].includes(detectedType.mime)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Only valid JPEG, PNG, or WebP images are allowed",
+        });
+      }
+
+      const image = await uploadToImgBB(
+        file,
+        detectedType.mime,
+        detectedType.ext,
+      );
+      const result = await getDB()
+        .collection("users")
+        .updateOne(buildUserIdFilter(req.user!.id), {
+          $set: { image, updatedAt: new Date() },
+        });
+
+      if (result.matchedCount !== 1) {
+        return res.status(404).json({
+          success: false,
+          message: "User profile was not found",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "Profile photo uploaded successfully",
+        data: { image },
+      });
+    } catch (error) {
+      console.error("Profile photo upload error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to upload profile photo",
+      });
+    }
+  },
+);
+
+app.delete(
+  "/api/profile/photo",
+  verifyToken,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const result = await getDB()
+        .collection("users")
+        .updateOne(buildUserIdFilter(req.user!.id), {
+          $unset: { image: "" },
+          $set: { updatedAt: new Date() },
+        });
+
+      if (result.matchedCount !== 1) {
+        return res.status(404).json({
+          success: false,
+          message: "User profile was not found",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "Profile photo removed",
+        data: { image: null },
+      });
+    } catch (error) {
+      console.error("Profile photo removal error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to remove profile photo",
+      });
+    }
+  },
+);
 
 // Any authenticated user
 app.get("/api/test-auth", verifyToken, (req: AuthenticatedRequest, res) => {
